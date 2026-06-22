@@ -1,0 +1,93 @@
+asyncapi: 3.0.0
+info:
+  title: FactoryOS — Process Execution Stream (BFF → browser)
+  version: "1.0.0"
+  description: >
+    WebSocket stream the BFF exposes to the browser. On connect the server sends a
+    `snapshot`, then streams `event` deltas. Clients MAY resume with `?since=<seq>`.
+    This is soft-real-time (snapshot + delta, conflation, backpressure) — it is NOT
+    a fieldbus and carries no control authority.
+servers:
+  bff-local:
+    host: localhost:8000
+    protocol: ws
+    description: Candidate BFF (browser-facing). The browser connects ONLY here.
+channels:
+  executionStream:
+    address: /api/stream
+    description: Authorized per-subscription execution stream.
+    bindings:
+      ws:
+        query:
+          type: object
+          properties:
+            since:
+              type: integer
+              description: Resume cursor (last seq the client already applied).
+    messages:
+      snapshot:
+        $ref: "#/components/messages/Snapshot"
+      event:
+        $ref: "#/components/messages/EventDelta"
+      ping:
+        $ref: "#/components/messages/Ping"
+operations:
+  receiveStream:
+    action: receive
+    channel:
+      $ref: "#/channels/executionStream"
+    summary: Browser receives snapshot, then event deltas.
+components:
+  messages:
+    Snapshot:
+      name: snapshot
+      payload:
+        type: object
+        properties:
+          type: { type: string, const: snapshot }
+          cursor: { type: integer }
+          instances:
+            type: array
+            items: { $ref: "#/components/schemas/InstanceSummary" }
+    EventDelta:
+      name: event
+      payload:
+        type: object
+        properties:
+          type: { type: string, const: event }
+          event: { $ref: "#/components/schemas/ExecutionEvent" }
+          instance: { $ref: "#/components/schemas/InstanceSummary" }
+    Ping:
+      name: ping
+      payload:
+        type: object
+        properties:
+          type: { type: string, const: ping }
+          ts: { type: string, format: date-time }
+  schemas:
+    InstanceSummary:
+      type: object
+      properties:
+        id: { type: string }
+        definitionId: { type: string }
+        businessKey: { type: string }
+        status: { type: string, enum: [RUNNING, INCIDENT, COMPLETED, CANCELED] }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: [string, "null"], format: date-time }
+        currentActivityIds:
+          type: array
+          items: { type: string }
+    ExecutionEvent:
+      type: object
+      properties:
+        seq: { type: integer }
+        eventId: { type: string }
+        instanceId: { type: string }
+        type:
+          type: string
+          enum:
+            [ACTIVITY_STARTED, ACTIVITY_COMPLETED, ACTIVITY_FAILED,
+             INSTANCE_COMPLETED, INSTANCE_CANCELED, INCIDENT_RAISED, INCIDENT_RESOLVED]
+        activityId: { type: [string, "null"] }
+        ts: { type: string, format: date-time }
+        detail: { type: string }

@@ -1,0 +1,235 @@
+openapi: 3.1.0
+info:
+  title: FactoryOS — Process Engine (mock domain API)
+  version: "1.0.0"
+  description: >
+    Domain-authoritative (mock) BPMN process engine consumed by the candidate's BFF.
+    The browser MUST NOT call this API directly; only the BFF may (server-to-server).
+    Authorization here is a trivial dev-token; the BFF owns real, server-side authZ,
+    idempotency and audit.
+servers:
+  - url: http://localhost:8080
+    description: Local mock domain service
+security:
+  - devBearer: []
+tags:
+  - name: definitions
+  - name: instances
+  - name: commands
+paths:
+  /v1/process-definitions:
+    get:
+      tags: [definitions]
+      summary: List BPMN process definitions
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProcessDefinition" }
+  /v1/process-definitions/{definitionId}/bpmn:
+    get:
+      tags: [definitions]
+      summary: Get the BPMN 2.0 XML for a definition (renderable by bpmn-js)
+      parameters:
+        - { name: definitionId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: BPMN 2.0 XML
+          content:
+            application/xml:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/process-instances:
+    get:
+      tags: [instances]
+      summary: List process instances (optionally filtered by status)
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/InstanceStatus" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/InstanceSummary" }
+  /v1/process-instances/{instanceId}:
+    get:
+      tags: [instances]
+      summary: Get process instance detail (activity states + variables)
+      parameters:
+        - { name: instanceId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/process-instances/{instanceId}/events:
+    get:
+      tags: [instances]
+      summary: Get execution events for an instance (cursor-based)
+      parameters:
+        - { name: instanceId, in: path, required: true, schema: { type: string } }
+        - { name: since, in: query, required: false, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ExecutionEvent" }
+                  cursor: { type: integer }
+  /v1/process-instances/{instanceId}/commands:
+    post:
+      tags: [commands]
+      summary: Submit a command intent to the engine (idempotent)
+      description: >
+        Sensitive action. Requires an Idempotency-Key. The BFF MUST authorize the
+        caller (role + object-level policy), record an audit event, then forward.
+      parameters:
+        - { name: instanceId, in: path, required: true, schema: { type: string } }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommandRequest" }
+      responses:
+        "200":
+          description: Command accepted or rejected (with reason)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommandResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+components:
+  securitySchemes:
+    devBearer:
+      type: http
+      scheme: bearer
+      description: >
+        Dev token. One of dev-viewer-token | dev-operator-token | dev-admin-token.
+  schemas:
+    ProcessDefinition:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        version: { type: integer }
+        bpmnFile: { type: string }
+    InstanceStatus:
+      type: string
+      enum: [RUNNING, INCIDENT, COMPLETED, CANCELED]
+    ActivityStatus:
+      type: string
+      enum: [PENDING, ACTIVE, COMPLETED, FAILED]
+    InstanceSummary:
+      type: object
+      properties:
+        id: { type: string }
+        definitionId: { type: string }
+        businessKey: { type: string }
+        status: { $ref: "#/components/schemas/InstanceStatus" }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: [string, "null"], format: date-time }
+        currentActivityIds:
+          type: array
+          items: { type: string }
+    ActivityState:
+      type: object
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/ActivityStatus" }
+        enteredAt: { type: [string, "null"], format: date-time }
+        exitedAt: { type: [string, "null"], format: date-time }
+    InstanceDetail:
+      allOf:
+        - $ref: "#/components/schemas/InstanceSummary"
+        - type: object
+          properties:
+            activities:
+              type: array
+              items: { $ref: "#/components/schemas/ActivityState" }
+            variables:
+              type: object
+              additionalProperties: true
+              description: May contain sensitive fields; the BFF MUST mask by role.
+    ExecutionEvent:
+      type: object
+      properties:
+        seq: { type: integer, description: Monotonic cursor }
+        eventId: { type: string }
+        instanceId: { type: string }
+        type:
+          type: string
+          enum:
+            [ACTIVITY_STARTED, ACTIVITY_COMPLETED, ACTIVITY_FAILED,
+             INSTANCE_COMPLETED, INSTANCE_CANCELED, INCIDENT_RAISED, INCIDENT_RESOLVED]
+        activityId: { type: [string, "null"] }
+        ts: { type: string, format: date-time }
+        detail: { type: string }
+    CommandType:
+      type: string
+      enum: [RETRY_ACTIVITY, CANCEL_INSTANCE, SIGNAL]
+    CommandRequest:
+      type: object
+      required: [type]
+      properties:
+        type: { $ref: "#/components/schemas/CommandType" }
+        payload:
+          type: object
+          additionalProperties: true
+    CommandResult:
+      type: object
+      properties:
+        commandId: { type: string }
+        type: { $ref: "#/components/schemas/CommandType" }
+        instanceId: { type: string }
+        status: { type: string, enum: [ACCEPTED, REJECTED] }
+        reason: { type: string }
+        acceptedAt: { type: string, format: date-time }
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details (recommended error shape for the BFF too)
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+  responses:
+    NotFound:
+      description: Not found
+      content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    BadRequest:
+      description: Bad request
+      content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    Unauthorized:
+      description: Unauthorized
+      content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    Unprocessable:
+      description: Unprocessable entity
+      content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }

@@ -1,0 +1,31 @@
+# FactoryOS / ENT.IEDP.UX — take-home scaffold
+# Only the mock domain service is provided and runnable out of the box.
+# The candidate adds `bff` and `frontend` services (examples shown, commented).
+
+services:
+  mock-domain:
+    build: ./mock-domain
+    ports:
+      - "8080:8080"
+    # The mock domain is the authoritative (toy) Process Engine.
+    # In this exercise ONLY the BFF should talk to it; the browser must not.
+
+  # --- Example of what the candidate may add ----------------------------------
+  # bff:
+  #   build: ./bff
+  #   environment:
+  #     DOMAIN_BASE_URL: "http://mock-domain:8080"
+  #   ports:
+  #     - "8000:8000"
+  #   depends_on:
+  #     - mock-domain
+  #
+  # frontend:
+  #   build: ./frontend
+  #   environment:
+  #     # The frontend talks ONLY to the BFF (HTTPS/WSS in production).
+  #     VITE_BFF_BASE_URL: "http://localhost:8000"
+  #   ports:
+  #     - "5173:5173"
+  #   depends_on:
+  #     - bff
